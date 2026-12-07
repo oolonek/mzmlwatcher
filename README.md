@@ -63,7 +63,7 @@ mzmlwatcher watch ./data --recursive --postgres-schema mzml_inventory
 ```
 
 - The schema must exist. The role needs `USAGE` and `CREATE` on it and no other right. Nothing is created outside it.
-- The first run creates the tables and the `v_metadata_flat` view of the SQLite store there, from the Diesel migrations in `migrations/`, next to Diesel's own `__diesel_schema_migrations` table.
+- The first run creates the tables and the `v_metadata_flat` view of the SQLite store there, from the Diesel migrations in `migrations/postgres/`, next to Diesel's own `__diesel_schema_migrations` table.
 - Every time column is `text` and holds what the file contains.
 - Each file is written in its own transaction, and several processes can write to one schema.
 - While the server is unreachable, at start or later, the tool tries again every 2 s for up to 5 min and logs the reason of each failed attempt. It then replays the interrupted file, or exits with an error once the 5 min are spent. A wrong password counts as unreachable.

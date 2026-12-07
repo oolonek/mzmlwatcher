@@ -8,6 +8,7 @@ use csv::WriterBuilder;
 use rusqlite::{types::ValueRef, Connection};
 
 use crate::db::{CREATE_VIEW_SQL, DROP_VIEW_SQL, SCHEMA_SQL};
+use crate::queries::FlatRow;
 
 pub(crate) const EXPORT_COLUMNS: [&str; 35] = [
     "file_path",
@@ -60,6 +61,20 @@ pub fn export_view_to_tsv(conn: &Connection, output_tsv: &Path, include_failed: 
         EXPORT_COLUMNS.join(", ")
     );
     export_query_to_writer(conn, &sql, file)
+}
+
+/// Write rows of the flat view as TSV under the header of [`EXPORT_COLUMNS`].
+pub(crate) fn write_flat_rows(rows: &[FlatRow], output_tsv: &Path) -> Result<()> {
+    let mut writer = WriterBuilder::new()
+        .delimiter(b'\t')
+        .has_headers(false)
+        .from_path(output_tsv)?;
+    writer.write_record(EXPORT_COLUMNS)?;
+    for row in rows {
+        writer.serialize(row)?;
+    }
+    writer.flush()?;
+    Ok(())
 }
 
 /// Execute a validated read-only query and write TSV to the provided writer.

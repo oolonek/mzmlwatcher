@@ -1,5 +1,5 @@
-//! Diesel description of the PostgreSQL objects created by `migrations/` and
-//! of the server functions the store calls.
+//! Diesel description of the inventory tables and view created by `migrations/`,
+//! and of the PostgreSQL functions its store calls.
 
 use diesel::sql_types::{BigInt, Bool, Text};
 
