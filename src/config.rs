@@ -1,6 +1,9 @@
 //! Runtime configuration.
 
+use std::convert::Infallible;
+use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -16,8 +19,8 @@ const DEFAULT_TSV_FILE: &str = "mzmlwatcher.tsv";
 pub struct Settings {
     /// Input root directory.
     pub root: PathBuf,
-    /// SQLite database path.
-    pub sqlite_path: PathBuf,
+    /// Store that receives the inventory.
+    pub destination: Destination,
     /// Optional TSV export path.
     pub tsv_path: Option<PathBuf>,
     /// Whether to recurse into subdirectories.
@@ -37,7 +40,12 @@ impl Settings {
     pub fn from_scan_args(args: ScanArgs) -> Result<Self> {
         Ok(Self {
             root: required_path(args.directory, "scan directory")?,
-            sqlite_path: resolve_sqlite_path(args.ingest.output_dir.clone(), args.ingest.sqlite),
+            destination: resolve_destination(
+                args.ingest.output_dir.clone(),
+                args.ingest.sqlite,
+                args.ingest.postgres_url,
+                args.ingest.postgres_schema,
+            ),
             tsv_path: resolve_optional_tsv_path(args.ingest.output_dir, args.ingest.tsv),
             recursive: args.ingest.recursive,
             settle_delay: Duration::from_secs(args.ingest.settle_seconds),
@@ -51,7 +59,12 @@ impl Settings {
     pub fn from_watch_args(args: WatchArgs) -> Result<Self> {
         Ok(Self {
             root: required_path(args.directory, "watch directory")?,
-            sqlite_path: resolve_sqlite_path(args.ingest.output_dir.clone(), args.ingest.sqlite),
+            destination: resolve_destination(
+                args.ingest.output_dir.clone(),
+                args.ingest.sqlite,
+                args.ingest.postgres_url,
+                args.ingest.postgres_schema,
+            ),
             tsv_path: resolve_optional_tsv_path(args.ingest.output_dir, args.ingest.tsv),
             recursive: args.ingest.recursive,
             settle_delay: Duration::from_secs(args.ingest.settle_seconds),
@@ -59,6 +72,50 @@ impl Settings {
             poll_interval: args.poll_interval.map(Duration::from_secs),
             include_failed: args.ingest.include_failed,
         })
+    }
+}
+
+/// Store that `scan` and `watch` write the inventory to.
+#[derive(Debug, Clone)]
+pub enum Destination {
+    /// SQLite database file.
+    Sqlite(PathBuf),
+    /// Schema of a PostgreSQL database.
+    Postgres(PostgresDestination),
+}
+
+/// PostgreSQL connection and the schema that holds every table and the view.
+#[derive(Debug, Clone)]
+pub struct PostgresDestination {
+    /// libpq connection string.
+    pub url: PostgresUrl,
+    /// Existing schema the role can create objects in.
+    pub schema: String,
+}
+
+/// libpq connection string, URI or keyword form. It can carry the password,
+/// so `Debug` never prints it.
+#[derive(Clone)]
+pub struct PostgresUrl(String);
+
+impl PostgresUrl {
+    /// The connection string as given.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for PostgresUrl {
+    type Err = Infallible;
+
+    fn from_str(url: &str) -> Result<Self, Self::Err> {
+        Ok(Self(url.to_string()))
+    }
+}
+
+impl fmt::Debug for PostgresUrl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PostgresUrl(<redacted>)")
     }
 }
 
@@ -129,6 +186,18 @@ fn map_checksum(value: ChecksumArg) -> ChecksumAlgorithm {
 
 fn required_path(path: Option<PathBuf>, label: &str) -> Result<PathBuf> {
     path.ok_or_else(|| anyhow!("{label} was not provided; pass it on the command line or via .env"))
+}
+
+fn resolve_destination(
+    output_dir: Option<PathBuf>,
+    sqlite_path: Option<PathBuf>,
+    postgres_url: Option<PostgresUrl>,
+    postgres_schema: Option<String>,
+) -> Destination {
+    match postgres_url.zip(postgres_schema) {
+        Some((url, schema)) => Destination::Postgres(PostgresDestination { url, schema }),
+        None => Destination::Sqlite(resolve_sqlite_path(output_dir, sqlite_path)),
+    }
 }
 
 fn resolve_sqlite_path(output_dir: Option<PathBuf>, sqlite_path: Option<PathBuf>) -> PathBuf {

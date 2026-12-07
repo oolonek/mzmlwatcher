@@ -1,10 +1,13 @@
-//! Storage interface that `scan` and `watch` write through.
+//! Storage interface shared by the SQLite and PostgreSQL stores.
 
 use std::path::Path;
 
 use anyhow::Result;
 
+use crate::config::{Destination, ensure_parent_dir};
+use crate::db::Database;
 use crate::model::{FileIdentity, ParsedMetadata};
+use crate::postgres_store::PostgresStore;
 
 /// Inventory that `scan` and `watch` write to.
 pub trait MetadataStore {
@@ -40,6 +43,22 @@ pub trait MetadataStore {
     ///
     /// Fails when the view cannot be read or the file cannot be written.
     fn export_view_to_tsv(&mut self, output_tsv: &Path, include_failed: bool) -> Result<()>;
+}
+
+/// Open the store a destination names.
+///
+/// # Errors
+///
+/// Fails when the SQLite file cannot be opened, or when PostgreSQL stays
+/// unreachable or its schema cannot be prepared.
+pub fn open_store(destination: &Destination) -> Result<Box<dyn MetadataStore>> {
+    Ok(match destination {
+        Destination::Sqlite(path) => {
+            ensure_parent_dir(path)?;
+            Box::new(Database::open(path)?)
+        }
+        Destination::Postgres(destination) => Box::new(PostgresStore::connect(destination)?),
+    })
 }
 
 /// What a store recorded about a file when it last parsed it.

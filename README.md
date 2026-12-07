@@ -1,6 +1,6 @@
 # mzmlwatcher
 
-`mzmlwatcher` is a Rust CLI for compact mzML provenance indexing. It scans or watches a directory of `.mzML` / `.mzml` files, extracts header-level metadata, stores the results in SQLite, and exports a stable denormalized TSV for downstream inspection.
+`mzmlwatcher` is a Rust CLI for compact mzML provenance indexing. It scans or watches a directory of `.mzML` / `.mzml` files, extracts header-level metadata, stores the results in SQLite or PostgreSQL, and exports a stable denormalized TSV for downstream inspection.
 
 The project is intentionally limited to metadata and provenance. It does not store spectra or chromatogram peak arrays.
 
@@ -50,6 +50,25 @@ Path resolution rules:
 - `MZMLWATCHER_OUTPUT_DIR` makes `mzmlwatcher.sqlite` and `mzmlwatcher.tsv` default to that directory
 - `MZMLWATCHER_SQLITE` overrides just the database file path
 - `MZMLWATCHER_TSV` overrides just the TSV export path
+- `MZMLWATCHER_POSTGRES_URL` and `MZMLWATCHER_POSTGRES_SCHEMA` select a PostgreSQL schema in place of the SQLite file
+
+## PostgreSQL
+
+`scan` and `watch` write to PostgreSQL when given a connection URL and a schema in place of `--sqlite`. Put the URL in the environment or in `.env` when it carries a password, so the password stays out of the process arguments.
+
+```bash
+export MZMLWATCHER_POSTGRES_URL=postgresql://mzml_inventory:secret@127.0.0.1:5432/mapp
+mzmlwatcher scan ./data --recursive --postgres-schema mzml_inventory
+mzmlwatcher watch ./data --recursive --postgres-schema mzml_inventory
+```
+
+- The schema must exist. The role needs `USAGE` and `CREATE` on it and no other right. Nothing is created outside it.
+- The first run creates the tables and the `v_metadata_flat` view of the SQLite store there, from the Diesel migrations in `migrations/`, next to Diesel's own `__diesel_schema_migrations` table.
+- Every time column is `text` and holds what the file contains.
+- Each file is written in its own transaction, and several processes can write to one schema.
+- While the server is unreachable, at start or later, the tool tries again every 2 s for up to 5 min and logs the reason of each failed attempt. It then replays the interrupted file, or exits with an error once the 5 min are spent. A wrong password counts as unreachable.
+- Connections are not encrypted. The bundled libpq is built without OpenSSL and refuses `sslmode=require`.
+- `export-tsv`, `query` and `schema` read SQLite only.
 
 ## Example Commands
 
@@ -110,7 +129,7 @@ At minimum the CLI captures:
 - Source files, native ID format, and embedded source RAW SHA-1 values
 - Ontology declarations from `<cvList>` and distinct CURIEs referenced in parsed metadata
 
-## SQLite Schema Overview
+## Schema Overview
 
 Core tables:
 
@@ -174,7 +193,8 @@ Both `scan` and `watch` apply a settle/debounce delay before parsing. Files modi
 - `src/parser.rs`: isolates mzML-specific parsing
 - `src/db.rs`: schema creation, dedup checks, and transactional upserts
 - `src/watch.rs`: one-shot scan and long-running watcher orchestration
-- `src/store.rs`: the storage interface that `scan` and `watch` write through
+- `src/store.rs`: the storage interface that the SQLite and PostgreSQL stores implement
+- `src/postgres_store.rs`: PostgreSQL migrations, upserts, and reconnection
 - `src/export.rs`: TSV export and read-only query output
 - `src/fs.rs`: traversal, path filtering, settle logic, checksum support
 
@@ -199,3 +219,5 @@ cargo test
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps
 ```
+
+The PostgreSQL tests start a throwaway server. They need `initdb`, `pg_ctl` and `psql` of PostgreSQL 15 or later, found through `pg_config` or under `/usr/lib/postgresql`.
