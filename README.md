@@ -191,7 +191,8 @@ Both `scan` and `watch` apply a settle/debounce delay before parsing. Files modi
 ## Architecture
 
 - `src/parser.rs`: isolates mzML-specific parsing
-- `src/db.rs`: schema creation, dedup checks, and transactional upserts
+- `src/db.rs`: the SQLite store, with its migrations and its handling of files from older versions
+- `src/queries.rs`: the Diesel queries shared by the SQLite and PostgreSQL stores, checked by the compiler against `src/schema.rs`
 - `src/watch.rs`: one-shot scan and long-running watcher orchestration
 - `src/store.rs`: the storage interface that the SQLite and PostgreSQL stores implement
 - `src/postgres_store.rs`: PostgreSQL migrations, upserts, and reconnection
