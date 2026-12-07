@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 
+use crate::config::PostgresUrl;
+
 /// `.env` / environment variable used for the scan root.
 pub const ENV_SCAN_DIR: &str = "MZMLWATCHER_SCAN_DIR";
 /// `.env` / environment variable used for the output directory.
@@ -12,10 +14,18 @@ pub const ENV_OUTPUT_DIR: &str = "MZMLWATCHER_OUTPUT_DIR";
 pub const ENV_SQLITE: &str = "MZMLWATCHER_SQLITE";
 /// `.env` / environment variable used for the TSV path.
 pub const ENV_TSV: &str = "MZMLWATCHER_TSV";
+/// `.env` / environment variable used for the PostgreSQL connection URL.
+pub const ENV_POSTGRES_URL: &str = "MZMLWATCHER_POSTGRES_URL";
+/// `.env` / environment variable used for the PostgreSQL schema.
+pub const ENV_POSTGRES_SCHEMA: &str = "MZMLWATCHER_POSTGRES_SCHEMA";
 
 /// Top-level CLI definition.
 #[derive(Debug, Parser)]
-#[command(name = "mzmlwatcher", version, about = "Index mzML metadata into SQLite and TSV")]
+#[command(
+    name = "mzmlwatcher",
+    version,
+    about = "Index mzML metadata into SQLite or PostgreSQL, and TSV"
+)]
 pub struct Cli {
     /// Increase log verbosity. Pass twice for trace logging.
     #[arg(short, long, action = ArgAction::Count, global = true)]
@@ -62,6 +72,22 @@ pub struct IngestArgs {
     /// SQLite database path.
     #[arg(long, env = ENV_SQLITE)]
     pub sqlite: Option<PathBuf>,
+
+    /// PostgreSQL connection URL, used in place of the SQLite database.
+    /// Give it through the environment when it carries a password.
+    #[arg(
+        long,
+        env = ENV_POSTGRES_URL,
+        hide_env_values = true,
+        value_name = "URL",
+        conflicts_with = "sqlite",
+        requires = "postgres_schema"
+    )]
+    pub postgres_url: Option<PostgresUrl>,
+
+    /// Existing PostgreSQL schema that receives every table and the view.
+    #[arg(long, env = ENV_POSTGRES_SCHEMA, value_name = "SCHEMA", requires = "postgres_url")]
+    pub postgres_schema: Option<String>,
 
     /// Optionally export the flattened metadata view after updates.
     #[arg(long, env = ENV_TSV)]

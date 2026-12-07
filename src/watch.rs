@@ -12,14 +12,13 @@ use rayon::prelude::*;
 use tracing::{debug, info, warn};
 
 use crate::config::Settings;
-use crate::db::Database;
-use crate::export::export_view_to_tsv;
 use crate::fs::{build_candidate, collect_candidates, is_mzml_path, is_temporary_path};
 use crate::model::ScanSummary;
 use crate::parser::{failed_metadata, parse_mzml};
+use crate::store::MetadataStore;
 
 /// Perform a one-shot directory scan and persist new or changed files.
-pub fn run_scan(settings: &Settings, db: &mut Database) -> Result<ScanSummary> {
+pub fn run_scan(settings: &Settings, store: &mut dyn MetadataStore) -> Result<ScanSummary> {
     let mut summary = ScanSummary::default();
     let mut to_parse = Vec::new();
     for candidate in collect_candidates(&settings.root, settings.recursive)? {
@@ -30,7 +29,7 @@ pub fn run_scan(settings: &Settings, db: &mut Database) -> Result<ScanSummary> {
             continue;
         }
         let identity = candidate.to_identity(settings.checksum)?;
-        if db.is_unchanged(&identity)? {
+        if store.is_unchanged(&identity)? {
             summary.skipped += 1;
             continue;
         }
@@ -62,7 +61,7 @@ pub fn run_scan(settings: &Settings, db: &mut Database) -> Result<ScanSummary> {
     summary.failed += parsed.iter().filter(|(failed, _)| *failed).count();
     summary.changed += parsed.len();
     let records = parsed.into_iter().map(|(_, metadata)| metadata).collect::<Vec<_>>();
-    db.upsert_metadata_batch(&records)?;
+    store.upsert_metadata_batch(&records)?;
     Ok(summary)
 }
 
@@ -87,8 +86,8 @@ fn progress_style() -> ProgressStyle {
 }
 
 /// Watch a directory continuously and reprocess changed files idempotently.
-pub fn watch_directory(settings: &Settings, db: &mut Database) -> Result<()> {
-    let initial = run_scan(settings, db)?;
+pub fn watch_directory(settings: &Settings, store: &mut dyn MetadataStore) -> Result<()> {
+    let initial = run_scan(settings, store)?;
     info!(
         scanned = initial.scanned,
         changed = initial.changed,
@@ -97,7 +96,7 @@ pub fn watch_directory(settings: &Settings, db: &mut Database) -> Result<()> {
         "initial scan complete"
     );
     if let Some(path) = &settings.tsv_path {
-        export_view_to_tsv(db.connection(), path, settings.include_failed)?;
+        store.export_view_to_tsv(path, settings.include_failed)?;
     }
 
     let (sender, receiver) = mpsc::channel::<notify::Result<Event>>();
@@ -143,7 +142,7 @@ pub fn watch_directory(settings: &Settings, db: &mut Database) -> Result<()> {
                         continue;
                     }
                     summary.scanned += 1;
-                    process_candidate(candidate, settings, db, &mut summary)?;
+                    process_candidate(candidate, settings, store, &mut summary)?;
                 }
                 Err(error) => warn!("failed to inspect {}: {error:#}", path.display()),
             }
@@ -157,7 +156,7 @@ pub fn watch_directory(settings: &Settings, db: &mut Database) -> Result<()> {
                 "watch batch processed"
             );
             if let Some(path) = &settings.tsv_path {
-                export_view_to_tsv(db.connection(), path, settings.include_failed)?;
+                store.export_view_to_tsv(path, settings.include_failed)?;
             }
         }
     }
@@ -168,11 +167,11 @@ pub fn watch_directory(settings: &Settings, db: &mut Database) -> Result<()> {
 fn process_candidate(
     candidate: crate::fs::FileCandidate,
     settings: &Settings,
-    db: &mut Database,
+    store: &mut dyn MetadataStore,
     summary: &mut ScanSummary,
 ) -> Result<()> {
     let identity = candidate.to_identity(settings.checksum)?;
-    if db.is_unchanged(&identity)? {
+    if store.is_unchanged(&identity)? {
         summary.skipped += 1;
         return Ok(());
     }
@@ -183,7 +182,7 @@ fn process_candidate(
             failed_metadata(identity, &error)
         }
     };
-    db.upsert_metadata(&metadata)?;
+    store.upsert_metadata(&metadata)?;
     summary.changed += 1;
     Ok(())
 }

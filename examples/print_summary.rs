@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
-use mzmlwatcher::config::Settings;
+use mzmlwatcher::config::{Destination, Settings};
 use mzmlwatcher::db::Database;
 use mzmlwatcher::model::ChecksumAlgorithm;
 use mzmlwatcher::watch::run_scan;
@@ -19,7 +19,7 @@ fn main() -> Result<()> {
 
     let settings = Settings {
         root,
-        sqlite_path: sqlite_path.clone(),
+        destination: Destination::Sqlite(sqlite_path.clone()),
         tsv_path: None,
         recursive: false,
         settle_delay: Duration::from_secs(0),

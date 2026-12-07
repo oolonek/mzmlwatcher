@@ -9,54 +9,56 @@ use rusqlite::{types::ValueRef, Connection};
 
 use crate::db::{CREATE_VIEW_SQL, DROP_VIEW_SQL, SCHEMA_SQL};
 
-const DEFAULT_EXPORT_SQL: &str = r#"
-SELECT
-    file_path,
-    file_name,
-    file_size_bytes,
-    modified_time,
-    checksum,
-    converted_file_sha1,
-    parse_timestamp,
-    parser_version,
-    mzml_version,
-    parse_status,
-    parse_error,
-    run_id,
-    acquisition_date,
-    default_instrument_configuration_ref,
-    default_source_file_ref,
-    sample_ref,
-    native_id_format,
-    polarity,
-    ms_level_coverage,
-    spectrum_count,
-    chromatogram_count,
-    signal_continuity,
-    sample_name,
-    instrument_model,
-    ionization_source,
-    analyzer,
-    detector,
-    software_names,
-    software_versions,
-    data_processing_ids,
-    processing_actions,
-    source_file_names,
-    source_file_paths,
-    raw_file_sha1,
-    ontology_links
-FROM v_metadata_flat
-"#;
+pub(crate) const EXPORT_COLUMNS: [&str; 35] = [
+    "file_path",
+    "file_name",
+    "file_size_bytes",
+    "modified_time",
+    "checksum",
+    "converted_file_sha1",
+    "parse_timestamp",
+    "parser_version",
+    "mzml_version",
+    "parse_status",
+    "parse_error",
+    "run_id",
+    "acquisition_date",
+    "default_instrument_configuration_ref",
+    "default_source_file_ref",
+    "sample_ref",
+    "native_id_format",
+    "polarity",
+    "ms_level_coverage",
+    "spectrum_count",
+    "chromatogram_count",
+    "signal_continuity",
+    "sample_name",
+    "instrument_model",
+    "ionization_source",
+    "analyzer",
+    "detector",
+    "software_names",
+    "software_versions",
+    "data_processing_ids",
+    "processing_actions",
+    "source_file_names",
+    "source_file_paths",
+    "raw_file_sha1",
+    "ontology_links",
+];
 
 /// Export the flattened metadata view to a TSV file.
 pub fn export_view_to_tsv(conn: &Connection, output_tsv: &Path, include_failed: bool) -> Result<()> {
     let file = std::fs::File::create(output_tsv)?;
-    let sql = if include_failed {
-        format!("{DEFAULT_EXPORT_SQL} ORDER BY file_path")
+    let filter = if include_failed {
+        ""
     } else {
-        format!("{DEFAULT_EXPORT_SQL} WHERE parse_status = 'success' ORDER BY file_path")
+        " WHERE parse_status = 'success'"
     };
+    let sql = format!(
+        "SELECT {} FROM v_metadata_flat{filter} ORDER BY file_path",
+        EXPORT_COLUMNS.join(", ")
+    );
     export_query_to_writer(conn, &sql, file)
 }
 
