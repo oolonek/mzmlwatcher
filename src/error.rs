@@ -38,4 +38,34 @@ pub enum AppError {
     /// SQLite operation failed.
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
+
+    /// PostgreSQL refused the connection.
+    #[error(transparent)]
+    PostgresConnection(#[from] diesel::ConnectionError),
+
+    /// PostgreSQL rejected a statement or dropped the connection.
+    #[error(transparent)]
+    Postgres(#[from] diesel::result::Error),
+
+    /// PostgreSQL refused or dropped every connection until the reconnection budget ran out.
+    #[error("PostgreSQL stayed unreachable for {seconds} s")]
+    PostgresUnreachable {
+        /// Length of the reconnection budget.
+        seconds: u64,
+        /// Failure of the last attempt.
+        #[source]
+        source: Box<AppError>,
+    },
+
+    /// The tables and the view could not be created in the PostgreSQL schema.
+    #[error(
+        "could not prepare PostgreSQL schema {schema:?}, which must exist and grant USAGE and CREATE to the connecting role"
+    )]
+    PostgresSchema {
+        /// Schema named by the caller.
+        schema: String,
+        /// Failure reported by the migration.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 }

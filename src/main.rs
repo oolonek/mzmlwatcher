@@ -6,6 +6,7 @@ use mzmlwatcher::cli::{Cli, Command};
 use mzmlwatcher::config::{DatabasePathSettings, ExportTsvSettings, Settings, ensure_parent_dir};
 use mzmlwatcher::db::Database;
 use mzmlwatcher::export::{export_query_to_writer, export_view_to_tsv, schema_sql};
+use mzmlwatcher::store::open_store;
 use mzmlwatcher::watch::watch_directory;
 use tracing_subscriber::EnvFilter;
 
@@ -17,14 +18,13 @@ fn main() -> Result<()> {
     match cli.command {
         Command::Scan(args) => {
             let settings = Settings::from_scan_args(args)?;
-            ensure_parent_dir(&settings.sqlite_path)?;
             if let Some(path) = &settings.tsv_path {
                 ensure_parent_dir(path)?;
             }
-            let mut db = Database::open(&settings.sqlite_path)?;
-            let summary = mzmlwatcher::watch::run_scan(&settings, &mut db)?;
+            let mut store = open_store(&settings.destination)?;
+            let summary = mzmlwatcher::watch::run_scan(&settings, store.as_mut())?;
             if let Some(path) = &settings.tsv_path {
-                export_view_to_tsv(db.connection(), path, settings.include_failed)?;
+                store.export_view_to_tsv(path, settings.include_failed)?;
             }
             println!(
                 "scanned={} changed={} skipped={} failed={}",
@@ -33,12 +33,11 @@ fn main() -> Result<()> {
         }
         Command::Watch(args) => {
             let settings = Settings::from_watch_args(args)?;
-            ensure_parent_dir(&settings.sqlite_path)?;
             if let Some(path) = &settings.tsv_path {
                 ensure_parent_dir(path)?;
             }
-            let mut db = Database::open(&settings.sqlite_path)?;
-            watch_directory(&settings, &mut db)?;
+            let mut store = open_store(&settings.destination)?;
+            watch_directory(&settings, store.as_mut())?;
         }
         Command::ExportTsv(args) => {
             let settings = ExportTsvSettings::from_args(args);

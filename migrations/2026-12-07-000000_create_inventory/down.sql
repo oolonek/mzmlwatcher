@@ -1,0 +1,10 @@
+DROP VIEW v_metadata_flat;
+DROP TABLE curies;
+DROP TABLE ontologies;
+DROP TABLE source_files;
+DROP TABLE data_processings;
+DROP TABLE samples;
+DROP TABLE software;
+DROP TABLE instrument_configs;
+DROP TABLE runs;
+DROP TABLE files;
