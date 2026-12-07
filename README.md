@@ -174,6 +174,7 @@ Both `scan` and `watch` apply a settle/debounce delay before parsing. Files modi
 - `src/parser.rs`: isolates mzML-specific parsing
 - `src/db.rs`: schema creation, dedup checks, and transactional upserts
 - `src/watch.rs`: one-shot scan and long-running watcher orchestration
+- `src/store.rs`: the storage interface that `scan` and `watch` write through
 - `src/export.rs`: TSV export and read-only query output
 - `src/fs.rs`: traversal, path filtering, settle logic, checksum support
 

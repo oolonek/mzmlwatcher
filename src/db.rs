@@ -10,6 +10,7 @@ use crate::model::{
     CurieRecord, DataProcessingRecord, FileIdentity, InstrumentConfigRecord, OntologyRecord,
     ParsedMetadata, SampleRecord, SoftwareRecord, SourceFileRecord,
 };
+use crate::store::{MetadataStore, StoredFingerprint};
 
 /// SQLite wrapper for schema management and upserts.
 #[derive(Debug)]
@@ -38,51 +39,47 @@ impl Database {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+}
 
-    /// Return `true` when the stored fingerprint matches the current file.
-    pub fn is_unchanged(&self, identity: &FileIdentity) -> Result<bool> {
-        let row = self
+impl MetadataStore for Database {
+    fn is_unchanged(&mut self, identity: &FileIdentity) -> Result<bool> {
+        let stored = self
             .conn
             .query_row(
                 "SELECT file_size_bytes, modified_time, checksum, parser_version FROM files WHERE canonical_path = ?1",
                 params![identity.canonical_path],
                 |row| {
-                    Ok((
-                        row.get::<_, u64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
+                    Ok(StoredFingerprint {
+                        file_size_bytes: row.get(0)?,
+                        modified_time: row.get(1)?,
+                        checksum: row.get(2)?,
+                        parser_version: row.get(3)?,
+                    })
                 },
             )
             .optional()?;
-        Ok(match row {
-            Some((file_size_bytes, modified_time, checksum, parser_version)) => {
-                file_size_bytes == identity.file_size_bytes
-                    && modified_time == identity.modified_time
-                    && checksum == identity.checksum
-                    && parser_version == env!("CARGO_PKG_VERSION")
-            }
-            None => false,
-        })
+        Ok(stored.is_some_and(|fingerprint| fingerprint.matches(identity)))
     }
 
-    /// Insert or replace metadata for a file and its child records.
-    pub fn upsert_metadata(&mut self, metadata: &ParsedMetadata) -> Result<()> {
+    fn upsert_metadata(&mut self, metadata: &ParsedMetadata) -> Result<()> {
         let tx = self.conn.transaction()?;
         upsert_metadata_tx(&tx, metadata)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Insert or replace many parsed files in a single transaction.
-    pub fn upsert_metadata_batch(&mut self, records: &[ParsedMetadata]) -> Result<()> {
+    /// All files share a single transaction.
+    fn upsert_metadata_batch(&mut self, records: &[ParsedMetadata]) -> Result<()> {
         let tx = self.conn.transaction()?;
         for metadata in records {
             upsert_metadata_tx(&tx, metadata)?;
         }
         tx.commit()?;
         Ok(())
+    }
+
+    fn export_view_to_tsv(&mut self, output_tsv: &Path, include_failed: bool) -> Result<()> {
+        crate::export::export_view_to_tsv(&self.conn, output_tsv, include_failed)
     }
 }
 
@@ -606,6 +603,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{CREATE_VIEW_SQL, Database, SCHEMA_SQL};
+    use crate::store::MetadataStore;
     use crate::fs::now_rfc3339;
     use crate::model::{
         CurieRecord, FileIdentity, FileRecord, OntologyRecord, ParseStatus, ParsedMetadata,

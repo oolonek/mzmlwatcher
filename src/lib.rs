@@ -36,5 +36,7 @@ pub mod fs;
 pub mod model;
 /// mzML parsing and metadata extraction.
 pub mod parser;
+/// Storage interface that `scan` and `watch` write through.
+pub mod store;
 /// Directory watching logic.
 pub mod watch;
