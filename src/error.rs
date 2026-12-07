@@ -39,17 +39,17 @@ pub enum AppError {
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
 
-    /// PostgreSQL refused the connection.
+    /// The database refused the connection.
     #[error(transparent)]
-    PostgresConnection(#[from] diesel::ConnectionError),
+    Connection(#[from] diesel::ConnectionError),
 
-    /// PostgreSQL rejected a statement or dropped the connection.
+    /// The database rejected a statement or dropped the connection.
     #[error(transparent)]
-    Postgres(#[from] diesel::result::Error),
+    Query(#[from] diesel::result::Error),
 
     /// PostgreSQL refused or dropped every connection until the reconnection budget ran out.
     #[error("PostgreSQL stayed unreachable for {seconds} s")]
-    PostgresUnreachable {
+    DatabaseUnreachable {
         /// Length of the reconnection budget.
         seconds: u64,
         /// Failure of the last attempt.
@@ -61,7 +61,7 @@ pub enum AppError {
     #[error(
         "could not prepare PostgreSQL schema {schema:?}, which must exist and grant USAGE and CREATE to the connecting role"
     )]
-    PostgresSchema {
+    SchemaPreparation {
         /// Schema named by the caller.
         schema: String,
         /// Failure reported by the migration.

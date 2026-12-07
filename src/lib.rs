@@ -35,11 +35,12 @@ pub mod export;
 pub mod fs;
 /// In-memory metadata model shared between parser, DB, and export layers.
 pub mod model;
-mod postgres_schema;
-/// PostgreSQL schema and persistence.
-pub mod postgres_store;
 /// mzML parsing and metadata extraction.
 pub mod parser;
+/// PostgreSQL schema and persistence.
+pub mod postgres_store;
+mod queries;
+mod schema;
 /// Storage interface shared by the SQLite and PostgreSQL stores.
 pub mod store;
 /// Directory watching logic.
