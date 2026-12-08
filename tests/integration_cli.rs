@@ -106,6 +106,31 @@ fn changed_file_replaces_its_own_rows() {
 }
 
 #[test]
+fn files_that_are_not_mzml_are_recorded_as_failed() {
+    let tempdir = tempdir().unwrap();
+    install_fixture(&tempdir, "good.mzML");
+    fs::write(tempdir.path().join("notes.mzML"), "acquisition notes, not data\n").unwrap();
+    fs::write(tempdir.path().join("empty.mzML"), "").unwrap();
+    let db_path = tempdir.path().join("metadata.sqlite");
+
+    scan(tempdir.path(), &db_path)
+        .assert()
+        .success()
+        .stdout(contains("scanned=3 changed=3 skipped=0 failed=2"));
+
+    assert_eq!(
+        query(
+            &db_path,
+            "SELECT file_name, parse_status, coalesce(parse_error, '') <> '' AS has_error FROM files ORDER BY file_name"
+        ),
+        "file_name\tparse_status\thas_error\n\
+         empty.mzML\tfailed\t1\n\
+         good.mzML\tsuccess\t0\n\
+         notes.mzML\tfailed\t1"
+    );
+}
+
+#[test]
 fn file_with_many_source_files_is_stored_whole() {
     let tempdir = tempdir().unwrap();
     write_fixture_with_source_files(&tempdir.path().join("merged.mzML"), 9_000);

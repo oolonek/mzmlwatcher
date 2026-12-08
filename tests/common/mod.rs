@@ -48,7 +48,7 @@ pub fn write_fixture_with_source_files(target: &Path, count: usize) {
     let entries = (1..=count)
         .map(|number| {
             format!(
-                "<sourceFile id=\"RAW{number}\" name=\"part_{number}.raw\" location=\"file:///tmp\"></sourceFile>"
+                "<sourceFile id=\"RAW{number}\" name=\"part_{number}.raw\" location=\"file:///tmp\"/>"
             )
         })
         .collect::<String>();

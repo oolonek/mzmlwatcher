@@ -26,6 +26,13 @@ pub enum AppError {
         message: String,
     },
 
+    /// The file holds no `<mzML>` element, as an empty, plain-text or other XML file does.
+    #[error("{path} is not an mzML document: no <mzML> element")]
+    MissingMzmlElement {
+        /// Path associated with the failure.
+        path: PathBuf,
+    },
+
     /// mzML validation with `mzdata` failed.
     #[error("mzdata could not read {path}: {message}")]
     MzData {

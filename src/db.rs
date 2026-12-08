@@ -127,7 +127,7 @@ mod tests {
                     checksum: Some("abc".to_string()),
                 },
                 parse_timestamp: now_rfc3339(),
-                parser_version: "0.1.3".to_string(),
+                parser_version: env!("CARGO_PKG_VERSION").to_string(),
                 mzml_version: Some("1.1.0".to_string()),
                 converted_file_sha1: Some("def".to_string()),
                 status: ParseStatus::Success,
@@ -159,5 +159,10 @@ mod tests {
         };
         db.upsert_metadata(&metadata).unwrap();
         assert!(db.is_unchanged(&metadata.file.identity).unwrap());
+
+        let mut from_older_parser = metadata.clone();
+        from_older_parser.file.parser_version = "0.0.0".to_string();
+        db.upsert_metadata(&from_older_parser).unwrap();
+        assert!(!db.is_unchanged(&metadata.file.identity).unwrap());
     }
 }

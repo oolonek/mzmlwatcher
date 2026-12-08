@@ -61,6 +61,7 @@ struct ParsingState {
     current_source_file: Option<SourceFileRecord>,
     in_file_checksum: bool,
     in_spectrum: bool,
+    saw_mzml_element: bool,
 }
 
 pub(crate) fn parse_mzml(identity: FileIdentity) -> Result<ParsedMetadata> {
@@ -148,7 +149,11 @@ fn parse_header(path: &Path) -> Result<ParsingState> {
                     skip_buffer.clear();
                 }
             }
-            Ok(Event::Empty(event)) => handle_empty(&event, &mut state)?,
+            Ok(Event::Empty(event)) => {
+                handle_start(&event, &mut state)?;
+                handle_empty(&event, &mut state)?;
+                handle_end(event.local_name().as_ref(), &mut state);
+            }
             Ok(Event::Text(event)) => handle_text(&event, &mut state)?,
             Ok(Event::End(event)) => handle_end(event.local_name().as_ref(), &mut state),
             Ok(Event::Eof) => break,
@@ -162,6 +167,13 @@ fn parse_header(path: &Path) -> Result<ParsingState> {
             }
         }
         buffer.clear();
+    }
+
+    if !state.saw_mzml_element {
+        return Err(AppError::MissingMzmlElement {
+            path: path.to_path_buf(),
+        }
+        .into());
     }
 
     if state.run.native_id_format.is_none() {
@@ -183,7 +195,10 @@ fn should_skip_section(tag: &[u8]) -> bool {
 
 fn handle_start(event: &BytesStart<'_>, state: &mut ParsingState) -> Result<()> {
     match event.local_name().as_ref() {
-        b"mzML" => state.mzml_version = attr_value(event, b"version")?,
+        b"mzML" => {
+            state.saw_mzml_element = true;
+            state.mzml_version = attr_value(event, b"version")?;
+        }
         b"cv" => {
             state.ontologies.push(OntologyRecord {
                 cv_id: attr_value(event, b"id")?.unwrap_or_default(),
@@ -270,14 +285,6 @@ fn handle_text(event: &quick_xml::events::BytesText<'_>, state: &mut ParsingStat
 
 fn handle_empty(event: &BytesStart<'_>, state: &mut ParsingState) -> Result<()> {
     match event.local_name().as_ref() {
-        b"cv" => {
-            state.ontologies.push(OntologyRecord {
-                cv_id: attr_value(event, b"id")?.unwrap_or_default(),
-                full_name: attr_value(event, b"fullName")?,
-                version: attr_value(event, b"version")?,
-                uri: attr_value(event, b"URI")?,
-            });
-        }
         b"cvParam" => apply_cv_term(parse_cv_term(event)?, state),
         b"referenceableParamGroupRef" => apply_referenceable_group(event, state)?,
         _ => {}
@@ -597,5 +604,121 @@ mod tests {
             .curies
             .iter()
             .any(|term| term.accession == "UO:0000031"));
+    }
+
+    #[test]
+    fn self_closing_elements_are_recorded_like_open_ones() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("self_closing.mzML");
+        fs::write(
+            &path,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<mzML id="x" version="1.1.0">
+  <cvList count="0"/>
+  <fileDescription>
+    <fileContent/>
+    <sourceFileList count="1">
+      <sourceFile id="RAW1" name="sample.raw" location="file:///data"/>
+    </sourceFileList>
+  </fileDescription>
+  <sampleList count="1">
+    <sample id="S1" name="Pseudomonas extract"/>
+  </sampleList>
+  <softwareList count="1">
+    <software id="pwiz" version="3.0"/>
+  </softwareList>
+  <dataProcessingList count="1">
+    <dataProcessing id="conversion">
+      <processingMethod order="0" softwareRef="pwiz"/>
+    </dataProcessing>
+  </dataProcessingList>
+  <run id="empty_run">
+    <spectrumList count="0" defaultDataProcessingRef="conversion"/>
+    <chromatogramList count="0" defaultDataProcessingRef="conversion"/>
+  </run>
+</mzML>"#,
+        )
+        .unwrap();
+
+        let parsed = super::parse_header(&path).unwrap();
+
+        assert_eq!(
+            parsed
+                .source_files
+                .iter()
+                .map(|record| (record.id.as_str(), record.name.as_deref(), record.location.as_deref()))
+                .collect::<Vec<_>>(),
+            [("RAW1", Some("sample.raw"), Some("file:///data"))]
+        );
+        assert_eq!(
+            parsed
+                .samples
+                .iter()
+                .map(|record| (record.id.as_str(), record.name.as_deref()))
+                .collect::<Vec<_>>(),
+            [("S1", Some("Pseudomonas extract"))]
+        );
+        assert_eq!(
+            parsed
+                .software
+                .iter()
+                .map(|record| (record.id.as_str(), record.version.as_deref()))
+                .collect::<Vec<_>>(),
+            [("pwiz", Some("3.0"))]
+        );
+        assert_eq!(
+            parsed
+                .data_processings
+                .iter()
+                .map(|record| (record.id.as_str(), record.software_ref.as_deref()))
+                .collect::<Vec<_>>(),
+            [("conversion", Some("pwiz"))]
+        );
+        assert_eq!(parsed.run.spectrum_count, Some(0));
+        assert_eq!(parsed.run.chromatogram_count, Some(0));
+        assert_eq!(parsed.ontologies.len(), 0);
+    }
+
+    #[test]
+    fn self_closing_cv_is_recorded_once() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("cv.mzML");
+        fs::write(
+            &path,
+            r#"<mzML version="1.1.0"><cvList count="1"><cv id="MS" URI="https://example.org/ms.obo"/></cvList></mzML>"#,
+        )
+        .unwrap();
+
+        let parsed = super::parse_header(&path).unwrap();
+
+        assert_eq!(
+            parsed
+                .ontologies
+                .iter()
+                .map(|record| record.cv_id.as_str())
+                .collect::<Vec<_>>(),
+            ["MS"]
+        );
+    }
+
+    #[test]
+    fn documents_without_an_mzml_element_are_rejected() {
+        let dir = tempdir().unwrap();
+        for (name, content) in [
+            ("plain_text.mzML", "not an mzML document\n"),
+            ("empty.mzML", ""),
+            (
+                "renamed.mzML",
+                r#"<?xml version="1.0"?><mzXML><msRun scanCount="0"/></mzXML>"#,
+            ),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, content).unwrap();
+            let error = super::parse_header(&path).unwrap_err();
+            assert!(
+                error.to_string().contains("no <mzML> element"),
+                "{name}: {error:#}"
+            );
+        }
     }
 }
