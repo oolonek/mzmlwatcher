@@ -12,7 +12,7 @@
 //! fingerprint lookup                  -                    serve                   hold, replay             exit with error
 //! write of one file                   -                    serve                   hold, replay whole       exit with error
 //! TSV snapshot query                  -                    serve                   hold, replay whole       exit with error
-//! operation fails, server answered    -                    exit with error         exit with error          -
+//! operation fails, connection alive   -                    exit with error         exit with error          -
 //! operation fails, connection gone    -                    go to reconnecting      stay, budget not reset   -
 //! lock not granted within 60 s        exit with error      exit with error         -                        -
 //! file event from the watcher         queued by the caller served by the caller    queued by the caller     lost with the process
@@ -104,7 +104,7 @@ impl PostgresStore {
         loop {
             let loss = match operation(&mut self.connection) {
                 Ok(value) => return Ok(value),
-                Err(error) if is_connection_loss(&error) => error,
+                Err(error) if is_connection_loss(&error, &self.connection) => error,
                 Err(error) => return Err(error.into()),
             };
             warn!("PostgreSQL connection lost, reconnecting: {loss}");
@@ -171,9 +171,7 @@ fn open_session(
     loop {
         let failure = match try_open_session(connection_string, schema) {
             Ok(connection) => return Ok(connection),
-            Err(AppError::Query(error)) if !is_connection_loss(&error) => {
-                return Err(error.into());
-            }
+            Err(failure @ AppError::Query(_)) => return Err(failure),
             Err(failure) => failure,
         };
         if Instant::now() >= deadline {
@@ -190,12 +188,18 @@ fn open_session(
 
 fn try_open_session(connection_string: &str, schema: &str) -> Result<PgConnection, AppError> {
     let mut connection = PgConnection::establish(connection_string)?;
-    diesel::select((
+    let configured = diesel::select((
         set_config("search_path", quote_ident(schema), false),
         set_config("lock_timeout", LOCK_TIMEOUT, false),
     ))
-    .execute(&mut connection)?;
-    Ok(connection)
+    .execute(&mut connection);
+    match configured {
+        Ok(_) => Ok(connection),
+        Err(error) if is_connection_loss(&error, &connection) => Err(AppError::Connection(
+            ConnectionError::CouldntSetupConfiguration(error),
+        )),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn unreachable_error(source: AppError) -> AppError {
@@ -214,24 +218,103 @@ fn migrate(connection: &mut PgConnection) -> Result<(), Box<dyn std::error::Erro
     })
 }
 
-fn is_connection_loss(error: &QueryError) -> bool {
+/// Whether an error means the server is gone, as opposed to a statement the server or libpq refused.
+fn is_connection_loss(error: &QueryError, connection: &PgConnection) -> bool {
     match error {
-        QueryError::DatabaseError(
-            DatabaseErrorKind::ClosedConnection | DatabaseErrorKind::UnableToSendCommand,
-            _,
-        )
-        | QueryError::BrokenTransactionManager => true,
+        QueryError::DatabaseError(DatabaseErrorKind::ClosedConnection, _) => true,
+        // libpq also fails to send what it refuses itself, such as too many
+        // parameters. It forgets the server version only when the connection is bad.
+        QueryError::DatabaseError(DatabaseErrorKind::UnableToSendCommand, _)
+        | QueryError::BrokenTransactionManager => connection.version().is_err(),
         QueryError::RollbackErrorOnCommit {
             rollback_error,
             commit_error,
-        } => is_connection_loss(rollback_error) || is_connection_loss(commit_error),
+        } => {
+            is_connection_loss(rollback_error, connection)
+                || is_connection_loss(commit_error, connection)
+        }
         _ => false,
     }
 }
 
 #[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "the integration tests use the rest of this harness"
+)]
+#[path = "../tests/common/postgres_cluster.rs"]
+mod postgres_cluster;
+
+#[cfg(test)]
 mod tests {
-    use super::with_default_parameters;
+    use diesel::prelude::*;
+    use diesel::result::{DatabaseErrorKind, Error as QueryError};
+
+    use super::postgres_cluster::{SCHEMA, TestCluster};
+    use super::{PostgresStore, is_connection_loss, try_open_session, with_default_parameters};
+    use crate::config::PostgresDestination;
+    use crate::error::AppError;
+    use crate::schema::source_files;
+
+    #[test]
+    fn statement_that_libpq_refuses_to_send_fails_without_reconnecting() {
+        let cluster = TestCluster::start();
+        let mut store = PostgresStore::connect(&PostgresDestination {
+            url: cluster.url().parse().unwrap(),
+            schema: SCHEMA.to_string(),
+        })
+        .unwrap();
+        // 72 000 bind values, above the 65 535 one statement can carry.
+        let rows = (0..9_000)
+            .map(|number| {
+                (
+                    source_files::file_id.eq(1_i64),
+                    source_files::source_file_id.eq(format!("RAW{number}")),
+                    source_files::source_file_name.eq("part.raw"),
+                    source_files::source_file_location.eq("file:///tmp"),
+                    source_files::native_id_format.eq("MS:1000768"),
+                    source_files::file_format.eq("MS:1000563"),
+                    source_files::checksum_sha1.eq("0123"),
+                    source_files::important_cv_terms.eq(""),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        let result = store.with_retry(|connection| {
+            diesel::insert_into(source_files::table)
+                .values(&rows)
+                .execute(connection)
+        });
+
+        assert!(
+            matches!(
+                result,
+                Err(AppError::Query(QueryError::DatabaseError(
+                    DatabaseErrorKind::UnableToSendCommand,
+                    _
+                )))
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn failed_send_on_a_stopped_server_counts_as_a_lost_connection() {
+        let cluster = TestCluster::start();
+        let mut connection = try_open_session(&cluster.url(), SCHEMA).unwrap();
+        cluster.stop_server();
+
+        let failure = diesel::select(diesel::dsl::now)
+            .execute(&mut connection)
+            .unwrap_err();
+
+        assert!(is_connection_loss(&failure, &connection), "{failure:?}");
+        let failed_send = QueryError::DatabaseError(
+            DatabaseErrorKind::UnableToSendCommand,
+            Box::new(String::from("could not send data to server")),
+        );
+        assert!(is_connection_loss(&failed_send, &connection));
+    }
 
     #[test]
     fn bounds_are_appended_to_a_uri_without_parameters() {
