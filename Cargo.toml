@@ -1,6 +1,6 @@
 [package]
 name = "mzmlwatcher"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "Watch mzML files, extract header metadata, and persist it to SQLite or PostgreSQL and TSV."
 license = "MIT"
