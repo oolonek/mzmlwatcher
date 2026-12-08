@@ -35,10 +35,6 @@ pub enum AppError {
         message: String,
     },
 
-    /// SQLite operation failed.
-    #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
-
     /// The database refused the connection.
     #[error(transparent)]
     Connection(#[from] diesel::ConnectionError),

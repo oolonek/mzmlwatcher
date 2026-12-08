@@ -43,7 +43,7 @@ fn main() -> Result<()> {
             let settings = ExportTsvSettings::from_args(args);
             ensure_parent_dir(&settings.sqlite_path)?;
             ensure_parent_dir(&settings.output_tsv)?;
-            let db = Database::open(&settings.sqlite_path)?;
+            let mut db = Database::open(&settings.sqlite_path)?;
             export_view_to_tsv(
                 db.connection(),
                 &settings.output_tsv,
@@ -56,7 +56,7 @@ fn main() -> Result<()> {
                 .clone()
                 .unwrap_or_else(|| "SELECT * FROM v_metadata_flat ORDER BY file_path".to_string());
             let settings = DatabasePathSettings::from_query_args(args);
-            let db = Database::open(&settings.sqlite_path)?;
+            let mut db = Database::open(&settings.sqlite_path)?;
             export_query_to_writer(db.connection(), &sql, io::stdout())?;
         }
         Command::Schema(args) => {

@@ -1,5 +1,5 @@
 //! Diesel description of the inventory tables and view created by `migrations/`,
-//! and of the PostgreSQL functions its store calls.
+//! of the PostgreSQL functions its store calls and of the SQLite column listing.
 
 use diesel::sql_types::{BigInt, Bool, Text};
 
@@ -171,5 +171,14 @@ diesel::table! {
         raw_file_sha1 -> Text,
         ontology_links -> Text,
         ontology_curies -> Text,
+    }
+}
+
+// SQLite exposes this pragma as a table whose hidden column `arg` takes the relation name.
+diesel::table! {
+    pragma_table_info (cid) {
+        cid -> Integer,
+        name -> Text,
+        arg -> Text,
     }
 }

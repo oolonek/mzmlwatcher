@@ -14,7 +14,7 @@ use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use tempfile::{TempDir, tempdir};
 
-use common::{cargo_bin, fixture_path, install_fixture};
+use common::{cargo_bin, fixture_path, install_fixture, query, write_fixture_with_source_files};
 use postgres_cluster::{DATABASE, PASSWORD, ROLE, SCHEMA, TestCluster};
 
 const TABLES: [&str; 9] = [
@@ -208,19 +208,11 @@ fn tables_and_view_carry_the_names_and_columns_of_the_sqlite_store() {
         .success();
 
     for relation in TABLES.iter().chain(&["v_metadata_flat"]) {
-        let reference = mzmlwatcher(&working_directory)
-            .args(["query", sqlite.to_str().unwrap(), "--sql"])
-            .arg(format!(
-                "SELECT name FROM pragma_table_info('{relation}') ORDER BY cid"
-            ))
-            .output()
-            .unwrap();
-        let reference_columns = String::from_utf8(reference.stdout)
-            .unwrap()
-            .lines()
-            .skip(1)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let reference = query(
+            &sqlite,
+            &format!("SELECT name FROM pragma_table_info('{relation}') ORDER BY cid"),
+        );
+        let reference_columns = without_header(&reference);
         assert!(
             !reference_columns.is_empty(),
             "{relation} is missing from the SQLite store"
@@ -349,6 +341,25 @@ fn unparsable_file_is_recorded_and_does_not_stop_the_scan() {
 }
 
 #[test]
+fn file_with_many_source_files_is_stored_whole() {
+    let cluster = TestCluster::start();
+    let (working_directory, tree) = (tempdir().unwrap(), tempdir().unwrap());
+    write_fixture_with_source_files(&tree.path().join("merged.mzML"), 9_000);
+
+    scan_into_postgres(&working_directory, &tree, &cluster)
+        .assert()
+        .success()
+        .stdout(contains("scanned=1 changed=1 skipped=0 failed=0"));
+
+    assert_eq!(
+        cluster.query(&format!(
+            "SELECT count(*), (SELECT source_file_name FROM {SCHEMA}.source_files ORDER BY id DESC LIMIT 1) FROM {SCHEMA}.source_files"
+        )),
+        "9000\tpart_9000.raw"
+    );
+}
+
+#[test]
 fn flat_view_and_tsv_snapshot_equal_those_of_the_sqlite_store() {
     let cluster = TestCluster::start();
     let (working_directory, tree) = (tempdir().unwrap(), tempdir().unwrap());
@@ -389,22 +400,20 @@ fn flat_view_and_tsv_snapshot_equal_those_of_the_sqlite_store() {
     assert_eq!(reference.len(), 5);
     assert_eq!(without_parse_timestamp(&postgres_snapshot), reference);
 
-    let reference_curies = mzmlwatcher(&working_directory)
-        .args(["query", sqlite.to_str().unwrap(), "--sql"])
-        .arg("SELECT file_name, ontology_curies FROM v_metadata_flat ORDER BY file_path")
-        .output()
-        .unwrap();
     assert_eq!(
         cluster.query(&format!(
             "SELECT file_name, ontology_curies FROM {SCHEMA}.v_metadata_flat ORDER BY file_path"
         )),
-        String::from_utf8(reference_curies.stdout)
-            .unwrap()
-            .lines()
-            .skip(1)
-            .collect::<Vec<_>>()
-            .join("\n")
+        without_header(&query(
+            &sqlite,
+            "SELECT file_name, ontology_curies FROM v_metadata_flat ORDER BY file_path"
+        ))
     );
+}
+
+/// What `mzmlwatcher query` printed below its header line.
+fn without_header(lines: &str) -> &str {
+    lines.split_once('\n').map_or("", |(_, rows)| rows)
 }
 
 /// Rows of a TSV snapshot, header included, with the one column blanked that

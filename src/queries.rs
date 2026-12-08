@@ -6,14 +6,14 @@ use serde::Serialize;
 
 use crate::schema::v_metadata_flat;
 
-// PostgreSQL accepts 65 535 bind values per statement and the widest child
-// table binds eight per row.
-const INSERT_CHUNK_ROWS: usize = 8_000;
+// SQLite accepts 32 766 bind values per statement, PostgreSQL 65 535, and the
+// widest child table binds eight per row.
+const INSERT_CHUNK_ROWS: usize = 4_000;
 
 /// One row of `v_metadata_flat`, with the columns and the order of [`EXPORT_COLUMNS`](crate::export::EXPORT_COLUMNS).
 #[derive(Queryable, Selectable, Serialize)]
 #[diesel(table_name = v_metadata_flat)]
-#[diesel(check_for_backend(diesel::pg::Pg))]
+#[diesel(check_for_backend(diesel::pg::Pg, diesel::sqlite::Sqlite))]
 pub(crate) struct FlatRow {
     file_path: String,
     file_name: String,
@@ -332,4 +332,8 @@ macro_rules! inventory_queries {
 
 pub(crate) mod postgres {
     inventory_queries!(diesel::PgConnection);
+}
+
+pub(crate) mod sqlite {
+    inventory_queries!(diesel::SqliteConnection);
 }
